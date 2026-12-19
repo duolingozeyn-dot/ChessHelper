@@ -613,9 +613,15 @@ public class OverlayService extends Service {
             say("Движок не ответил на эту позицию");
             return;
         }
-        lastFen = fen;
         int from = Tracker.squareFromName(res.uci.substring(0, 2));
         int to = Tracker.squareFromName(res.uci.substring(2, 4));
+        if (!moveFits(b, from, to)) {
+            // the engine's move is impossible for the piece we think stands there: the board was misread
+            pending = null;
+            say("Ошибся при чтении доски, перечитываю...");
+            return;
+        }
+        lastFen = fen;
         float[] fc = rec.centre(from), tc = rec.centre(to);
         // rec.centre is relative to the board crop: shift to screen coordinates
         final float[] f = {fc[0] + cropX, fc[1] + cropY};
@@ -623,6 +629,34 @@ public class OverlayService extends Service {
         main.post(() -> arrow.set(f, t));
         say("Лучший ход: " + res.uci.substring(0, 2) + " - " + res.uci.substring(2)
                 + (res.eval.isEmpty() ? "" : "   оценка " + res.eval));
+    }
+
+    /** Rough geometry check that the piece on `from` could travel to `to`. */
+    private static boolean moveFits(char[] b, int from, int to) {
+        char p = b[from];
+        if (p == '.') return false;
+        int df = Math.abs(to % 8 - from % 8), dr = to / 8 - from / 8, ar = Math.abs(dr);
+        switch (Character.toLowerCase(p)) {
+            case 'n':
+                return df * ar == 2;
+            case 'b':
+                return df == ar && df > 0;
+            case 'r':
+                return (df == 0) != (ar == 0);
+            case 'q':
+                return (df == ar && df > 0) || ((df == 0) != (ar == 0));
+            case 'k':
+                return (df <= 1 && ar <= 1 && df + ar > 0) || (ar == 0 && df == 2);
+            case 'p': {
+                int dir = Character.isUpperCase(p) ? 1 : -1;
+                if (dr * dir <= 0 || ar > 2) return false;
+                if (df > 1) return false;
+                if (df == 1) return ar == 1;
+                return true;
+            }
+            default:
+                return false;
+        }
     }
 
     private void toggleAuto() {
