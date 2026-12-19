@@ -496,7 +496,7 @@ public class OverlayService extends Service {
             main.post(this::stopEdit);
         }
         main.post(() -> arrow.setAlpha(0f));
-        Thread.sleep(editing ? 400 : 250);
+        Thread.sleep(editing ? 400 : 120);
         Image img = null;
         for (int i = 0; i < 6; i++) {
             Image n = reader.acquireLatestImage();
@@ -649,6 +649,6 @@ public class OverlayService extends Service {
                 }
             });
         }
-        main.postDelayed(this::loop, 1500);
+        main.postDelayed(this::loop, 700);
     }
 }

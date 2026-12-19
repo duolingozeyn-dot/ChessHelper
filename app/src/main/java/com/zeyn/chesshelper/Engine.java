@@ -21,25 +21,40 @@ final class Engine {
         String source = "";
     }
 
+    private static final java.util.concurrent.ExecutorService POOL = java.util.concurrent.Executors.newCachedThreadPool();
+    private static final java.util.HashMap<String, Result> CACHE = new java.util.HashMap<>();
+
+    /** Asks all services at once and returns the first good answer. */
     static Result best(String fen) throws Exception {
+        synchronized (CACHE) {
+            Result c = CACHE.get(fen);
+            if (c != null) return c;
+        }
+        java.util.concurrent.ExecutorCompletionService<Result> cs = new java.util.concurrent.ExecutorCompletionService<>(POOL);
+        final String f = fen;
+        java.util.List<java.util.concurrent.Future<Result>> fl = new java.util.ArrayList<>();
+        fl.add(cs.submit(() -> lichessCloud(f)));
+        fl.add(cs.submit(() -> chessApi(f)));
+        fl.add(cs.submit(() -> stockfishOnline(f)));
         Exception last = null;
-        try {
-            Result r = chessApi(fen);
-            if (r != null) return r;
-        } catch (Exception e) {
-            last = e;
+        Result won = null;
+        for (int i = 0; i < fl.size(); i++) {
+            try {
+                Result r = cs.take().get();
+                if (r != null) {
+                    won = r;
+                    break;
+                }
+            } catch (java.util.concurrent.ExecutionException e) {
+                last = e;
+            }
         }
-        try {
-            Result r = lichessCloud(fen);
-            if (r != null) return r;
-        } catch (Exception e) {
-            last = e;
-        }
-        try {
-            Result r = stockfishOnline(fen);
-            if (r != null) return r;
-        } catch (Exception e) {
-            last = e;
+        for (java.util.concurrent.Future<Result> x : fl) x.cancel(true);
+        if (won != null) {
+            synchronized (CACHE) {
+                CACHE.put(fen, won);
+            }
+            return won;
         }
         if (last != null) throw last;
         return null;
@@ -47,8 +62,8 @@ final class Engine {
 
     private static String http(String url, String body) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(8000);
-        c.setReadTimeout(15000);
+        c.setConnectTimeout(5000);
+        c.setReadTimeout(12000);
         c.setRequestProperty("User-Agent", "ChessHelper/1.0");
         if (body != null) {
             c.setRequestMethod("POST");
@@ -82,7 +97,7 @@ final class Engine {
     private static Result chessApi(String fen) throws Exception {
         JSONObject req = new JSONObject();
         req.put("fen", fen);
-        req.put("depth", 14);
+        req.put("depth", 11);
         req.put("variants", 1);
         String body = http("https://chess-api.com/v1", req.toString());
         if (body == null) return null;
@@ -121,7 +136,7 @@ final class Engine {
     }
 
     private static Result stockfishOnline(String fen) throws Exception {
-        String body = http("https://stockfish.online/api/s/v2.php?depth=12&fen=" + URLEncoder.encode(fen, "UTF-8"), null);
+        String body = http("https://stockfish.online/api/s/v2.php?depth=10&fen=" + URLEncoder.encode(fen, "UTF-8"), null);
         if (body == null) return null;
         JSONObject o = new JSONObject(body);
         if (!o.optBoolean("success", false)) return null;
