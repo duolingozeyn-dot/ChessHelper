@@ -215,6 +215,7 @@ final class Recognizer {
                 else maxEmpty = Math.max(maxEmpty, f);
             }
         }
+        if (purityOnly) return pur / 64f;
         return minOcc - maxEmpty + pur / 64f;
     }
 
@@ -252,6 +253,77 @@ final class Recognizer {
     }
 
     private float nx, ny, ns;
+    private boolean purityOnly;
+
+    /**
+     * Mid-game start: the piece shapes are already learned, so only the frame and the board orientation are found.
+     * Returns null if OK, else a message.
+     */
+    String adopt(int[] px, int w, int h) {
+        if (!learned) return "Сначала один раз выучи фигуры на начальной позиции";
+        prepare(px, w, h);
+        purityOnly = true;
+        try {
+            align(px, w, h);
+        } finally {
+            purityOnly = false;
+        }
+        // fine tuning: the frame that leaves the fewest unrecognised squares
+        float bx = fx, by = fy, bs = fs;
+        int bestU = Integer.MAX_VALUE;
+        float rx = bx, ry = by, rs = bs;
+        whiteAtBottom = true;
+        for (int is = -2; is <= 2; is++) {
+            for (int iy = -3; iy <= 3; iy++) {
+                for (int ix = -3; ix <= 3; ix++) {
+                    float s2 = bs * (1f + is * 0.002f);
+                    fs = s2;
+                    fx = bx + ix * 1.2f - (s2 - bs) / 2f;
+                    fy = by + iy * 1.2f - (s2 - bs) / 2f;
+                    read(px, w, h);
+                    int u = unknown * 100 + Math.abs(ix) + Math.abs(iy) + Math.abs(is);
+                    if (u < bestU) {
+                        bestU = u;
+                        rx = fx;
+                        ry = fy;
+                        rs = fs;
+                    }
+                }
+            }
+        }
+        fx = rx;
+        fy = ry;
+        fs = rs;
+        long bestScore = Long.MAX_VALUE;
+        boolean bestWb = true;
+        int bestUnknown = 99;
+        for (int o = 0; o < 2; o++) {
+            whiteAtBottom = o == 0;
+            char[] b = read(px, w, h);
+            if (unknown > 0) {
+                if (unknown < bestUnknown) bestUnknown = unknown;
+                if (bestUnknown < 99 && unknown > bestUnknown) continue;
+            }
+            // pawns can never stand on the first or last rank; white pawns normally sit nearer to White's side
+            long pen = 0;
+            for (int sq = 0; sq < 64; sq++) {
+                if (b[sq] == 'P') pen += (sq / 8 == 0 || sq / 8 == 7) ? 1000 : sq / 8;
+                if (b[sq] == 'p') pen += (sq / 8 == 0 || sq / 8 == 7) ? 1000 : 7 - sq / 8;
+            }
+            // the orientation with the penalty lower is the right one
+            long sc = pen + (long) unknown * 100000;
+            if (sc < bestScore) {
+                bestScore = sc;
+                bestWb = whiteAtBottom;
+            }
+        }
+        whiteAtBottom = bestWb;
+        read(px, w, h);
+        if (unknown > 0) {
+            return "Не узнал " + unknown + " фигур. Поставь рамку точнее или выучи фигуры на начальной позиции";
+        }
+        return null;
+    }
 
     /** Learns piece shapes from a screenshot of the starting position. Returns null if OK, else a message. */
     String learn(int[] px, int w, int h) {

@@ -545,7 +545,22 @@ public class OverlayService extends Service {
             say("Не получилось снять экран, попробуй ещё раз");
             return;
         }
+        String snap = rec.learned ? rec.save() : null;
+        float ox = rec.fx, oy = rec.fy, os = rec.fs;
         String err = rec.learn(px, cropW, cropH);
+        boolean midGame = false;
+        if (err != null && snap != null) {
+            // not a starting position: keep the learned shapes and just find the board and its orientation
+            rec.load(snap);
+            rec.setFrame(ox, oy, os);
+            String err2 = rec.adopt(px, cropW, cropH);
+            if (err2 == null) {
+                err = null;
+                midGame = true;
+            } else {
+                err = err2;
+            }
+        }
         if (err != null) {
             say(err);
             return;
@@ -558,6 +573,13 @@ public class OverlayService extends Service {
         prefs.edit().putString("tpl", rec.save()).apply();
         userColor = rec.whiteAtBottom ? 0 : 1;
         tracker = new Tracker();
+        if (midGame) {
+            tracker.observe(rec.read(px, cropW, cropH));
+            pending = null;
+            say("Нашёл доску посреди партии. Ты играешь " + (userColor == 0 ? "белыми" : "чёрными")
+                    + ". Жми «Подсказать» или включи «Авто»");
+            return;
+        }
         tracker.observe(Tracker.startBoard());
         pending = null;
         say("Выучил фигуры. Ты играешь " + (userColor == 0 ? "белыми" : "чёрными")
