@@ -25,6 +25,7 @@ final class Recognizer {
     boolean learned;
     boolean whiteAtBottom = true;
     final ArrayList<byte[]>[] samples;
+    float emptyThr = EMPTY_FRAC;   // adapted while learning
     float lumThr = 128;   // mean brightness of piece pixels: above = white piece
     int unknown;      // number of cells that could not be recognized in the last read
 
@@ -42,33 +43,63 @@ final class Recognizer {
 
     // ---------- cell analysis ----------
 
-    private static final class Cell {
+    static final class Cell {
         byte[] mask = new byte[G * G];
         float frac;
         float lum;
+        float purity;
     }
 
-    private Cell analyse(int[] px, int w, int h, int r, int c) {
+    // integral images, so that the average colour of any rectangle costs four lookups
+    private int[] iR = new int[0], iG = new int[0], iB = new int[0];
+    private int iw, ih;
+
+    void prepare(int[] px, int w, int h) {
+        iw = w;
+        ih = h;
+        int n = (w + 1) * (h + 1);
+        if (iR.length != n) {
+            iR = new int[n];
+            iG = new int[n];
+            iB = new int[n];
+        }
+        for (int y = 0; y < h; y++) {
+            int rr = 0, gg = 0, bb = 0;
+            int row = (y + 1) * (w + 1), up = y * (w + 1);
+            for (int x = 0; x < w; x++) {
+                int p = px[y * w + x];
+                rr += (p >> 16) & 255;
+                gg += (p >> 8) & 255;
+                bb += p & 255;
+                iR[row + x + 1] = iR[up + x + 1] + rr;
+                iG[row + x + 1] = iG[up + x + 1] + gg;
+                iB[row + x + 1] = iB[up + x + 1] + bb;
+            }
+        }
+    }
+
+    private long box(int[] a, int xa, int ya, int xb, int yb) {
+        int w1 = iw + 1;
+        return (long) a[yb * w1 + xb] - a[ya * w1 + xb] - a[yb * w1 + xa] + a[ya * w1 + xa];
+    }
+
+    Cell analyse(int[] px, int w, int h, int r, int c) {
         float s = fs / 8f;
         float x0 = fx + c * s, y0 = fy + r * s;
         float step = s / G;
         float[][] rgb = new float[G * G][3];
         for (int gy = 0; gy < G; gy++) {
             for (int gx = 0; gx < G; gx++) {
-                int xa = Math.round(x0 + gx * step), xb = Math.max(xa + 1, Math.round(x0 + (gx + 1) * step));
-                int ya = Math.round(y0 + gy * step), yb = Math.max(ya + 1, Math.round(y0 + (gy + 1) * step));
+                int xa = Math.max(0, Math.round(x0 + gx * step));
+                int xb = Math.min(iw, Math.max(Math.round(x0 + gx * step) + 1, Math.round(x0 + (gx + 1) * step)));
+                int ya = Math.max(0, Math.round(y0 + gy * step));
+                int yb = Math.min(ih, Math.max(Math.round(y0 + gy * step) + 1, Math.round(y0 + (gy + 1) * step)));
+                int n = (xb - xa) * (yb - ya);
                 long sr = 0, sg = 0, sb = 0;
-                int n = 0;
-                for (int y = ya; y < yb; y++) {
-                    if (y < 0 || y >= h) continue;
-                    for (int x = xa; x < xb; x++) {
-                        if (x < 0 || x >= w) continue;
-                        int p = px[y * w + x];
-                        sr += (p >> 16) & 255;
-                        sg += (p >> 8) & 255;
-                        sb += p & 255;
-                        n++;
-                    }
+                if (n > 0) {
+                    sr = box(iR, xa, ya, xb, yb);
+                    sg = box(iG, xa, ya, xb, yb);
+                    sb = box(iB, xa, ya, xb, yb);
                 }
                 float[] v = rgb[gy * G + gx];
                 if (n > 0) {
@@ -95,6 +126,17 @@ final class Recognizer {
             bg[ch] = ring[ch][ring[ch].length / 2];
         }
         Cell cell = new Cell();
+        int pure = 0;
+        for (int gy = 0; gy < G; gy++) {
+            for (int gx = 0; gx < G; gx++) {
+                if (gy == 0 || gy == G - 1 || gx == 0 || gx == G - 1) {
+                    float[] v = rgb[gy * G + gx];
+                    float d = Math.abs(v[0] - bg[0]) + Math.abs(v[1] - bg[1]) + Math.abs(v[2] - bg[2]);
+                    if (d <= DIFF_T) pure++;
+                }
+            }
+        }
+        cell.purity = pure / (float) (4 * G - 4);
         int fg = 0;
         double lum = 0;
         for (int gy = 1; gy < G - 1; gy++) {
@@ -160,19 +202,75 @@ final class Recognizer {
 
     // ---------- learning ----------
 
-    /** Learns piece shapes from a screenshot of the starting position. Returns null if OK, else a message. */
-    String learn(int[] px, int w, int h) {
-        Cell[][] cells = new Cell[8][8];
-        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) cells[r][c] = analyse(px, w, h, r, c);
+    /** Score of how well the frame fits a starting position: gap between thinnest piece and fullest empty square. */
+    float fitScore(int[] px, int w, int h) {
+        float minOcc = 1, maxEmpty = 0, pur = 0;
         for (int r = 0; r < 8; r++) {
             boolean full = r < 2 || r > 5;
             for (int c = 0; c < 8; c++) {
-                boolean occ = cells[r][c].frac >= EMPTY_FRAC;
-                if (occ != full) {
-                    return "Это не начальная позиция или рамка стоит неточно";
+                Cell cl = analyse(px, w, h, r, c);
+                float f = cl.frac;
+                pur += cl.purity;
+                if (full) minOcc = Math.min(minOcc, f);
+                else maxEmpty = Math.max(maxEmpty, f);
+            }
+        }
+        return minOcc - maxEmpty + pur / 64f;
+    }
+
+    /** Nudges the frame a little (position and size) to the place where the starting position fits best. */
+    private void align(int[] px, int w, int h) {
+        float cell = fs / 8f;
+        nx = fx;
+        ny = fy;
+        ns = fs;
+        search(px, w, h, cell / 24f, 3, 0.0125f, 2);
+        search(px, w, h, cell / 72f, 3, 0.004f, 2);
+        fx = nx;
+        fy = ny;
+        fs = ns;
+    }
+
+    private void search(int[] px, int w, int h, float st, int pr, float scStep, int sr) {
+        float bx = nx, by = ny, bs = ns, best = -9;
+        for (int is = -sr; is <= sr; is++) {
+            for (int iy = -pr; iy <= pr; iy++) {
+                for (int ix = -pr; ix <= pr; ix++) {
+                    fs = bs * (1f + is * scStep);
+                    fx = bx + ix * st - (fs - bs) / 2f;
+                    fy = by + iy * st - (fs - bs) / 2f;
+                    float sco = fitScore(px, w, h) - 0.003f * (Math.abs(ix) + Math.abs(iy) + Math.abs(is));
+                    if (sco > best) {
+                        best = sco;
+                        nx = fx;
+                        ny = fy;
+                        ns = fs;
+                    }
                 }
             }
         }
+    }
+
+    private float nx, ny, ns;
+
+    /** Learns piece shapes from a screenshot of the starting position. Returns null if OK, else a message. */
+    String learn(int[] px, int w, int h) {
+        prepare(px, w, h);
+        align(px, w, h);
+        Cell[][] cells = new Cell[8][8];
+        float minOcc = 1, maxEmpty = 0;
+        for (int r = 0; r < 8; r++) {
+            for (int c = 0; c < 8; c++) {
+                cells[r][c] = analyse(px, w, h, r, c);
+                if (r < 2 || r > 5) minOcc = Math.min(minOcc, cells[r][c].frac);
+                else maxEmpty = Math.max(maxEmpty, cells[r][c].frac);
+            }
+        }
+        if (minOcc <= maxEmpty * 1.15f + 0.01f) {
+            return String.format(java.util.Locale.US,
+                    "Это не начальная позиция или рамка далеко от доски (%.2f / %.2f)", minOcc, maxEmpty);
+        }
+        emptyThr = (minOcc + maxEmpty) / 2f;
         double top = 0, bottom = 0;
         for (int c = 0; c < 8; c++) {
             top += cells[0][c].lum + cells[1][c].lum;
@@ -189,7 +287,7 @@ final class Recognizer {
         lumThr = (float) ((sumW + sumB) / 32.0);
         for (int r = 0; r < 8; r++) {
             for (int c = 0; c < 8; c++) {
-                if (cells[r][c].frac < EMPTY_FRAC) continue;
+                if (cells[r][c].frac < emptyThr) continue;
                 int sq = squareOf(r, c);
                 char p = START_RANKS[sq / 8].charAt(sq % 8);
                 int cls = PIECES.indexOf(p);
@@ -205,6 +303,7 @@ final class Recognizer {
     /** Reads the position; returns 64 chars ('.' = empty) or null if not learned. */
     char[] read(int[] px, int w, int h) {
         if (!learned) return null;
+        prepare(px, w, h);
         char[] out = new char[64];
         unknown = 0;
         int limit = Math.round(MAX_DIST * (G - 2) * (G - 2));
@@ -212,7 +311,7 @@ final class Recognizer {
             for (int c = 0; c < 8; c++) {
                 int sq = squareOf(r, c);
                 Cell cell = analyse(px, w, h, r, c);
-                if (cell.frac < EMPTY_FRAC) {
+                if (cell.frac < emptyThr) {
                     out[sq] = '.';
                     continue;
                 }
@@ -242,7 +341,7 @@ final class Recognizer {
 
     String save() {
         StringBuilder sb = new StringBuilder();
-        sb.append(whiteAtBottom ? '1' : '0').append(',').append(lumThr);
+        sb.append(whiteAtBottom ? '1' : '0').append(',').append(lumThr).append(',').append(emptyThr);
         for (int cls = 0; cls < 12; cls++) {
             for (byte[] m : samples[cls]) {
                 sb.append(';').append(cls).append(':');
@@ -261,6 +360,7 @@ final class Recognizer {
             String[] head = parts[0].split(",");
             whiteAtBottom = head[0].equals("1");
             lumThr = Float.parseFloat(head[1]);
+            if (head.length > 2) emptyThr = Float.parseFloat(head[2]);
             for (ArrayList<byte[]> l : samples) l.clear();
             for (int i = 1; i < parts.length; i++) {
                 String[] kv = parts[i].split(":");

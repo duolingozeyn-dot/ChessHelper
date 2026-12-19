@@ -385,7 +385,7 @@ public class OverlayService extends Service {
         public boolean onTouchEvent(MotionEvent e) {
             int[] loc = new int[2];
             getLocationOnScreen(loc);
-            float x = e.getRawX() - loc[0], y = e.getRawY() - loc[1];
+            float x = e.getRawX(), y = e.getRawY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     float cx = frameX + frameSide, cy = frameY + frameSide;
@@ -483,45 +483,56 @@ public class OverlayService extends Service {
         }
     }
 
-    /** Takes a screenshot of the board area, with our own arrow hidden. Returns ARGB pixels of side x side. */
+    private Bitmap lastFull;       // newest full-screen frame (the display only delivers frames when something changes)
+    private int cropX, cropY, cropW, cropH;
+
+    /**
+     * Takes a screenshot of the board area (with a small margin) while our own windows are hidden.
+     * Returns ARGB pixels of cropW x cropH and sets the recogniser frame inside that crop.
+     */
     private int[] grabBoard() throws Exception {
         ensureCapture();
+        if (editing) {
+            main.post(this::stopEdit);
+        }
         main.post(() -> arrow.setAlpha(0f));
-        Thread.sleep(220);
+        Thread.sleep(editing ? 400 : 250);
         Image img = null;
-        for (int i = 0; i < 12 && img == null; i++) {
-            img = reader.acquireLatestImage();
-            if (img == null) Thread.sleep(60);
-        }
-        if (img == null) {
-            main.post(() -> arrow.setAlpha(1f));
-            return null;
-        }
-        // Drain to the newest frame
-        Image newer;
-        while ((newer = reader.acquireLatestImage()) != null) {
-            img.close();
-            img = newer;
+        for (int i = 0; i < 6; i++) {
+            Image n = reader.acquireLatestImage();
+            if (n != null) {
+                if (img != null) img.close();
+                img = n;
+                Thread.sleep(40);
+            } else if (img != null) {
+                break;
+            } else {
+                Thread.sleep(60);
+            }
         }
         main.post(() -> arrow.setAlpha(1f));
-        Image.Plane plane = img.getPlanes()[0];
-        ByteBuffer buf = plane.getBuffer();
-        int stride = plane.getRowStride(), pix = plane.getPixelStride();
-        int bw = stride / pix;
-        Bitmap bmp = Bitmap.createBitmap(bw, capH, Bitmap.Config.ARGB_8888);
-        bmp.copyPixelsFromBuffer(buf);
-        img.close();
-        int x0 = Math.max(0, Math.round(frameX)), y0 = Math.max(0, Math.round(frameY));
-        int side = Math.round(frameSide);
-        side = Math.min(side, Math.min(capW - x0, capH - y0));
-        if (side < 80) {
-            bmp.recycle();
-            return null;
+        if (img != null) {
+            Image.Plane plane = img.getPlanes()[0];
+            ByteBuffer buf = plane.getBuffer();
+            int bw = plane.getRowStride() / plane.getPixelStride();
+            Bitmap bmp = Bitmap.createBitmap(bw, capH, Bitmap.Config.ARGB_8888);
+            bmp.copyPixelsFromBuffer(buf);
+            img.close();
+            if (lastFull != null) lastFull.recycle();
+            lastFull = bmp;
         }
-        int[] px = new int[side * side];
-        bmp.getPixels(px, 0, side, x0, y0, side, side);
-        bmp.recycle();
-        rec.setFrame(0, 0, side);
+        if (lastFull == null) return null;
+        int margin = Math.round(frameSide / 8f * 0.25f);
+        cropX = Math.max(0, Math.round(frameX) - margin);
+        cropY = Math.max(0, Math.round(frameY) - margin);
+        int x1 = Math.min(Math.min(capW, lastFull.getWidth()), Math.round(frameX + frameSide) + margin);
+        int y1 = Math.min(capH, Math.round(frameY + frameSide) + margin);
+        cropW = x1 - cropX;
+        cropH = y1 - cropY;
+        if (cropW < 80 || cropH < 80) return null;
+        int[] px = new int[cropW * cropH];
+        lastFull.getPixels(px, 0, cropW, cropX, cropY, cropW, cropH);
+        rec.setFrame(frameX - cropX, frameY - cropY, frameSide);
         return px;
     }
 
@@ -534,12 +545,16 @@ public class OverlayService extends Service {
             say("Не получилось снять экран, попробуй ещё раз");
             return;
         }
-        int side = (int) rec.fs;
-        String err = rec.learn(px, side, side);
+        String err = rec.learn(px, cropW, cropH);
         if (err != null) {
             say(err);
             return;
         }
+        // the recogniser nudged the frame onto the board: remember the better position
+        frameX = rec.fx + cropX;
+        frameY = rec.fy + cropY;
+        frameSide = rec.fs;
+        saveFrame();
         prefs.edit().putString("tpl", rec.save()).apply();
         userColor = rec.whiteAtBottom ? 0 : 1;
         tracker = new Tracker();
@@ -559,8 +574,7 @@ public class OverlayService extends Service {
             if (manual) say("Не получилось снять экран, попробуй ещё раз");
             return;
         }
-        int side = (int) rec.fs;
-        char[] b = rec.read(px, side, side);
+        char[] b = rec.read(px, cropW, cropH);
         if (b == null) return;
         if (rec.unknown > 0) {
             if (manual) say("Не узнал " + rec.unknown + " фигур. Проверь рамку и нажми «Учить» на начальной позиции");
@@ -604,8 +618,8 @@ public class OverlayService extends Service {
         int to = Tracker.squareFromName(res.uci.substring(2, 4));
         float[] fc = rec.centre(from), tc = rec.centre(to);
         // rec.centre is relative to the board crop: shift to screen coordinates
-        final float[] f = {fc[0] + Math.round(frameX), fc[1] + Math.round(frameY)};
-        final float[] t = {tc[0] + Math.round(frameX), tc[1] + Math.round(frameY)};
+        final float[] f = {fc[0] + cropX, fc[1] + cropY};
+        final float[] t = {tc[0] + cropX, tc[1] + cropY};
         main.post(() -> arrow.set(f, t));
         say("Лучший ход: " + res.uci.substring(0, 2) + " - " + res.uci.substring(2)
                 + (res.eval.isEmpty() ? "" : "   оценка " + res.eval));
