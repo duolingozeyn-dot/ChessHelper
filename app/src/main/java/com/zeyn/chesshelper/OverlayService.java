@@ -16,6 +16,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -201,14 +202,24 @@ public class OverlayService extends Service {
         buildPanel();
     }
 
+    private GradientDrawable rounded(int color, int radiusDp, int strokeColor) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        if (strokeColor != 0) g.setStroke(dp(1), strokeColor);
+        return g;
+    }
+
     private Button btn(String text, View.OnClickListener l) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
         b.setTextSize(13);
-        b.setTextColor(Color.WHITE);
-        b.setBackgroundColor(0xFF3A6B35);
-        b.setPadding(dp(8), 0, dp(8), 0);
+        b.setTextColor(0xFFF2F0EC);
+        b.setBackground(rounded(0xFF3B3936, 8, 0));
+        b.setStateListAnimator(null);
+        b.setElevation(0f);
+        b.setPadding(dp(12), 0, dp(12), 0);
         b.setMinHeight(dp(36));
         b.setMinimumHeight(dp(36));
         b.setMinWidth(0);
@@ -224,20 +235,20 @@ public class OverlayService extends Service {
     private void buildPanel() {
         panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackgroundColor(0xDD1B1B1B);
-        panel.setPadding(dp(6), dp(4), dp(6), dp(6));
+        panel.setBackground(rounded(0xEE1F1E1C, 14, 0xFF3B3936));
+        panel.setPadding(dp(8), dp(6), dp(8), dp(8));
 
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         TextView title = new TextView(this);
-        title.setText("Шахматы  (тяни тут)");
-        title.setTextColor(0xFFE8A100);
+        title.setText("Шахматы  ·  тяни тут");
+        title.setTextColor(0xFFB8B3AA);
         title.setTextSize(13);
         title.setPadding(dp(4), dp(4), dp(10), dp(4));
         head.addView(title);
         Button fold = btn("свернуть", v -> body.setVisibility(body.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         Button close = btn("выкл", v -> stopSelf());
-        close.setBackgroundColor(0xFF8A2B2B);
+        close.setBackground(rounded(0xFF7A3434, 8, 0));
         head.addView(fold);
         head.addView(close);
         panel.addView(head);
@@ -245,8 +256,9 @@ public class OverlayService extends Service {
         body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         status = new TextView(this);
-        status.setTextColor(Color.WHITE);
+        status.setTextColor(0xFFF2F0EC);
         status.setTextSize(13);
+        status.setPadding(dp(4), dp(4), dp(4), dp(6));
         status.setText("Нажми «Рамка» и совмести её с доской");
         status.setMaxWidth(dp(260));
         body.addView(status);
@@ -255,7 +267,9 @@ public class OverlayService extends Service {
         row1.addView(btn("Учить", v -> run(this::learnTask)));
         body.addView(row1);
         LinearLayout row2 = new LinearLayout(this);
-        row2.addView(btn("Подсказать", v -> run(() -> scan(true))));
+        Button hint = btn("Подсказать", v -> run(() -> scan(true)));
+        hint.setBackground(rounded(0xFF5D9948, 8, 0));
+        row2.addView(hint);
         autoBtn = btn("Авто: выкл", v -> toggleAuto());
         row2.addView(autoBtn);
         body.addView(row2);
@@ -684,6 +698,7 @@ public class OverlayService extends Service {
     private void toggleAuto() {
         auto = !auto;
         autoBtn.setText(auto ? "Авто: вкл" : "Авто: выкл");
+        autoBtn.setBackground(rounded(auto ? 0xFFB8892B : 0xFF3B3936, 8, 0));
         if (auto) {
             say("Авто включено, слежу за доской");
             loop();
