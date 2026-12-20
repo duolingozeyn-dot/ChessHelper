@@ -642,6 +642,7 @@ public class OverlayService extends Service {
         String[] err = new String[1];
         String fen = tracker.fen(b, manual ? userColor : side2move, err);
         if (fen == null) {
+            pending = null;   // read the board again next time
             say(err[0]);
             return;
         }

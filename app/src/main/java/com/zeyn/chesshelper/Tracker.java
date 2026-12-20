@@ -83,7 +83,7 @@ final class Tracker {
             }
         }
         if (wk != 1 || bk != 1) {
-            err[0] = "Не нашёл обоих королей";
+            err[0] = "Король не найден: белых " + wk + ", чёрных " + bk + ". Позиция: " + flat(b);
             return null;
         }
         StringBuilder sb = new StringBuilder();
@@ -118,6 +118,15 @@ final class Tracker {
             sb.append('-');
         }
         sb.append(" 0 1");
+        return sb.toString();
+    }
+
+    private static String flat(char[] b) {
+        StringBuilder sb = new StringBuilder();
+        for (int r = 7; r >= 0; r--) {
+            for (int f = 0; f < 8; f++) sb.append(b[r * 8 + f]);
+            if (r > 0) sb.append('/');
+        }
         return sb.toString();
     }
 
