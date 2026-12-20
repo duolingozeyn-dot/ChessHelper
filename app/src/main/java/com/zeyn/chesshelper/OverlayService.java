@@ -608,6 +608,33 @@ public class OverlayService extends Service {
                 + ". Жми «Подсказать» или включи «Авто»");
     }
 
+    private boolean relocating;
+
+    private static boolean hasBothKings(char[] b) {
+        boolean w = false, k = false;
+        for (char c : b) {
+            if (c == 'K') w = true;
+            if (c == 'k') k = true;
+        }
+        return w && k;
+    }
+
+    /** Looks for the board on the whole screen; moves the frame there if it is somewhere else. */
+    private boolean relocateBoard() {
+        if (lastFull == null) return false;
+        int fw = lastFull.getWidth(), fh = lastFull.getHeight();
+        int[] full = new int[fw * fh];
+        lastFull.getPixels(full, 0, fw, 0, 0, fw, fh);
+        float[] d = Recognizer.detectBoard(full, fw, fh);
+        if (d == null) return false;
+        if (Math.abs(d[0] - frameX) < 12 && Math.abs(d[1] - frameY) < 12 && Math.abs(d[2] - frameSide) < 16) return false;
+        frameX = d[0];
+        frameY = d[1];
+        frameSide = d[2];
+        saveFrame();
+        return true;
+    }
+
     private void scan(boolean manual) throws Exception {
         if (!calibrated) {
             say("Нажми «Рамка», совмести рамку с доской, потом «Учить» (можно в любой позиции)");
@@ -620,6 +647,16 @@ public class OverlayService extends Service {
         }
         char[] b = rec.read(px, cropW, cropH);
         if (b == null) return;
+        if (!relocating && (rec.unknown > 2 || !hasBothKings(b)) && relocateBoard()) {
+            // the board moved on screen (another screen layout): found it again, learn the position there
+            relocating = true;
+            try {
+                learnTask();
+            } finally {
+                relocating = false;
+            }
+            return;
+        }
         if (rec.unknown > 0) {
             if (manual) say("Не узнал " + rec.unknown + " фигур. Проверь рамку и нажми «Учить» на начальной позиции");
             return;

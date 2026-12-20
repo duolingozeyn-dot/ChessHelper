@@ -327,6 +327,48 @@ final class Recognizer {
         return null;
     }
 
+    /** Finds the board on a full screenshot by its wooden/coloured squares. Returns {x, y, side} or null. */
+    static float[] detectBoard(int[] px, int w, int h) {
+        int[] col = new int[w], row = new int[h];
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int p = px[y * w + x];
+                int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                if (r - b >= 40 && r >= g && g >= b && r > 110) {
+                    col[x]++;
+                    row[y]++;
+                }
+            }
+        }
+        int[] xs = longestRun(col);
+        int[] ys = longestRun(row);
+        if (xs == null || ys == null) return null;
+        float bw = xs[1] - xs[0] + 1, bh = ys[1] - ys[0] + 1;
+        if (bw < 200 || bh < 200 || Math.abs(bw - bh) > 0.08f * Math.max(bw, bh)) return null;
+        float side = (bw + bh) / 2f;
+        return new float[]{(xs[0] + xs[1] + 1) / 2f - side / 2f, (ys[0] + ys[1] + 1) / 2f - side / 2f, side};
+    }
+
+    private static int[] longestRun(int[] cnt) {
+        int max = 0;
+        for (int v : cnt) max = Math.max(max, v);
+        if (max == 0) return null;
+        int thr = (int) (max * 0.3f);
+        int bestA = -1, bestB = -1, a = -1;
+        for (int i = 0; i <= cnt.length; i++) {
+            boolean on = i < cnt.length && cnt[i] >= thr;
+            if (on && a < 0) a = i;
+            if (!on && a >= 0) {
+                if (bestA < 0 || i - 1 - a > bestB - bestA) {
+                    bestA = a;
+                    bestB = i - 1;
+                }
+                a = -1;
+            }
+        }
+        return bestA < 0 ? null : new int[]{bestA, bestB};
+    }
+
     /** Learns piece shapes from a screenshot of the starting position. Returns null if OK, else a message. */
     String learn(int[] px, int w, int h) {
         prepare(px, w, h);
