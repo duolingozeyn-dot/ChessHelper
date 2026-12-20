@@ -324,6 +324,12 @@ final class Recognizer {
         if (unknown > 0) {
             return "Не узнал " + unknown + " фигур. Поставь рамку точнее или выучи фигуры на начальной позиции";
         }
+        boolean wk = false, bk = false;
+        for (char ch : read(px, w, h)) {
+            if (ch == 'K') wk = true;
+            if (ch == 'k') bk = true;
+        }
+        if (!wk || !bk) return "Не вижу королей на доске (" + diag(px, w, h) + ")";
         return null;
     }
 
