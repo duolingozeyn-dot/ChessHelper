@@ -609,6 +609,7 @@ public class OverlayService extends Service {
     }
 
     private boolean relocating;
+    private long lastRelearn;
 
     private static boolean hasBothKings(char[] b) {
         boolean w = false, k = false;
@@ -647,7 +648,14 @@ public class OverlayService extends Service {
         }
         char[] b = rec.read(px, cropW, cropH);
         if (b == null) return;
-        if (!relocating && (rec.unknown > 2 || !hasBothKings(b)) && relocateBoard()) {
+        if (!relocating && (rec.unknown > 2 || !hasBothKings(b))
+                && System.currentTimeMillis() - lastRelearn > 4000) {
+            lastRelearn = System.currentTimeMillis();
+            if (!relocateBoard()) {
+                // the frame is on the board but nothing sensible is read: go back to the built-in piece shapes
+                rec.load(DefaultTpl.DATA);
+                prefs.edit().remove("tpl2").apply();
+            }
             // the board moved on screen (another screen layout): found it again, learn the position there
             relocating = true;
             try {
