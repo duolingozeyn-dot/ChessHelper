@@ -688,7 +688,7 @@ public class OverlayService extends Service {
         String fen = tracker.fen(b, manual ? userColor : side2move, err);
         if (fen == null) {
             pending = null;   // read the board again next time
-            say(err[0]);
+            say(err[0] + "\n" + rec.diag(px, cropW, cropH) + "; обрезка " + cropX + "," + cropY);
             return;
         }
         say("Думаю...");

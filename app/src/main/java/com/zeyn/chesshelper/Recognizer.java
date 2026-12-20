@@ -327,6 +327,20 @@ final class Recognizer {
         return null;
     }
 
+    /** Debug text: largest "occupied" fraction among the cells (read() must have been called on this image). */
+    String diag(int[] px, int w, int h) {
+        float mx = 0;
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) mx = Math.max(mx, analyse(px, w, h, r, c).frac);
+        long sum = 0;
+        int n = 0;
+        for (int i = 0; i < px.length; i += 97) {
+            sum += ((px[i] >> 16) & 255) + ((px[i] >> 8) & 255) + (px[i] & 255);
+            n++;
+        }
+        return String.format(java.util.Locale.US, "рамка %.0f,%.0f,%.0f; кадр %dx%d; порог %.2f; макс %.2f; яркость %d",
+                fx, fy, fs, w, h, emptyThr, mx, n == 0 ? 0 : (int) (sum / n / 3));
+    }
+
     /** Finds the board on a full screenshot by its wooden/coloured squares. Returns {x, y, side} or null. */
     static float[] detectBoard(int[] px, int w, int h) {
         int[] col = new int[w], row = new int[h];
