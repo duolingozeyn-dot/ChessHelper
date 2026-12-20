@@ -11,7 +11,8 @@ import java.util.Arrays;
  */
 final class Recognizer {
     static final int G = 16;                 // each cell is reduced to a G x G grid
-    static final int DIFF_T = 40;            // colour distance that makes a pixel "piece"
+    static final int DIFF_T = 40;
+    static final int SAT_T = 60;   // pieces are grey, boards and highlights are coloured            // colour distance that makes a pixel "piece"
     static final float EMPTY_FRAC = 0.09f;   // less foreground than this: empty square
     static final float MAX_DIST = 0.30f;     // worse match than this: unknown piece
     static final String PIECES = "PNBRQKpnbrqk";
@@ -143,7 +144,8 @@ final class Recognizer {
             for (int gx = 1; gx < G - 1; gx++) {
                 float[] v = rgb[gy * G + gx];
                 float d = Math.abs(v[0] - bg[0]) + Math.abs(v[1] - bg[1]) + Math.abs(v[2] - bg[2]);
-                if (d > DIFF_T) {
+                float sat = Math.max(v[0], Math.max(v[1], v[2])) - Math.min(v[0], Math.min(v[1], v[2]));
+                if (d > DIFF_T && sat < SAT_T) {
                     cell.mask[gy * G + gx] = 1;
                     fg++;
                     lum += 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2];

@@ -158,13 +158,20 @@ public class OverlayService extends Service {
 
     // ---------- saved state ----------
 
+    private boolean calibrated;   // the user has set the frame and pressed "Учить" at least once
+
     private void loadState() {
         DisplayMetrics dm = realMetrics();
         frameSide = prefs.getFloat("fs", Math.min(dm.widthPixels, dm.heightPixels) * 0.9f);
         frameX = prefs.getFloat("fx", (dm.widthPixels - frameSide) / 2f);
         frameY = prefs.getFloat("fy", (dm.heightPixels - frameSide) / 2f);
-        String t = prefs.getString("tpl", null);
-        if (t != null) rec.load(t);
+        String t = prefs.getString("tpl2", null);
+        if (t != null && rec.load(t)) {
+            calibrated = true;
+        } else {
+            rec.load(DefaultTpl.DATA);   // chess.com pieces are built in
+            calibrated = false;
+        }
         userColor = rec.whiteAtBottom ? 0 : 1;
     }
 
@@ -584,7 +591,8 @@ public class OverlayService extends Service {
         frameY = rec.fy + cropY;
         frameSide = rec.fs;
         saveFrame();
-        prefs.edit().putString("tpl", rec.save()).apply();
+        prefs.edit().putString("tpl2", rec.save()).apply();
+        calibrated = true;
         userColor = rec.whiteAtBottom ? 0 : 1;
         tracker = new Tracker();
         if (midGame) {
@@ -601,8 +609,8 @@ public class OverlayService extends Service {
     }
 
     private void scan(boolean manual) throws Exception {
-        if (!rec.learned) {
-            say("Сначала на начальной позиции нажми «Учить»");
+        if (!calibrated) {
+            say("Нажми «Рамка», совмести рамку с доской, потом «Учить» (можно в любой позиции)");
             return;
         }
         int[] px = grabBoard();
