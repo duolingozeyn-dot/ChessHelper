@@ -91,9 +91,9 @@ final class Recognizer {
         float[][] rgb = new float[G * G][3];
         for (int gy = 0; gy < G; gy++) {
             for (int gx = 0; gx < G; gx++) {
-                int xa = Math.max(0, Math.round(x0 + gx * step));
+                int xa = Math.min(iw - 1, Math.max(0, Math.round(x0 + gx * step)));
                 int xb = Math.min(iw, Math.max(Math.round(x0 + gx * step) + 1, Math.round(x0 + (gx + 1) * step)));
-                int ya = Math.max(0, Math.round(y0 + gy * step));
+                int ya = Math.min(ih - 1, Math.max(0, Math.round(y0 + gy * step)));
                 int yb = Math.min(ih, Math.max(Math.round(y0 + gy * step) + 1, Math.round(y0 + (gy + 1) * step)));
                 int n = (xb - xa) * (yb - ya);
                 long sr = 0, sg = 0, sb = 0;
@@ -347,14 +347,37 @@ final class Recognizer {
                 fx, fy, fs, w, h, emptyThr, mx, n == 0 ? 0 : (int) (sum / n / 3));
     }
 
-    /** Finds the board on a full screenshot by its wooden/coloured squares. Returns {x, y, side} or null. */
+    /** Style of the board found by the last detectBoard call: 0 = chess.com (wood), 1 = Roblox (blue). */
+    static int lastStyle;
+
+    /** Finds the board on a full screenshot by its square colours. Returns {x, y, side} or null. */
     static float[] detectBoard(int[] px, int w, int h) {
+        float[] wood = detectStyle(px, w, h, 0);
+        float[] blue = detectStyle(px, w, h, 1);
+        if (wood == null && blue == null) return null;
+        if (blue == null || (wood != null && wood[2] >= blue[2])) {
+            lastStyle = 0;
+            return wood;
+        }
+        lastStyle = 1;
+        return blue;
+    }
+
+    private static float[] detectStyle(int[] px, int w, int h, int style) {
         int[] col = new int[w], row = new int[h];
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 int p = px[y * w + x];
                 int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-                if (r - b >= 40 && r >= g && g >= b && r > 110) {
+                boolean hit;
+                if (style == 0) {
+                    hit = r - b >= 40 && r >= g && g >= b && r > 110;
+                } else {
+                    boolean dark = r > 55 && r < 95 && b - r > 30 && b - r < 65 && g > r && g < r + 30;
+                    boolean light = r > 185 && b - r >= 6 && b - r <= 30 && g >= r;
+                    hit = dark || light;
+                }
+                if (hit) {
                     col[x]++;
                     row[y]++;
                 }

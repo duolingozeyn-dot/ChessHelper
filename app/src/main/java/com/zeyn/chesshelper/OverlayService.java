@@ -165,13 +165,36 @@ public class OverlayService extends Service {
         frameSide = prefs.getFloat("fs", Math.min(dm.widthPixels, dm.heightPixels) * 0.9f);
         frameX = prefs.getFloat("fx", (dm.widthPixels - frameSide) / 2f);
         frameY = prefs.getFloat("fy", (dm.heightPixels - frameSide) / 2f);
-        String t = prefs.getString("tpl2", null);
+        style = prefs.getInt("style", 0);
+        loadTemplates();
+        userColor = rec.whiteAtBottom ? 0 : 1;
+    }
+
+    private int style;   // 0 = chess.com, 1 = Roblox phonk chess
+
+    private String tplKey() {
+        return style == 1 ? "tplR" : "tpl2";
+    }
+
+    private String defaultTpl() {
+        return style == 1 ? DefaultTpl.ROBLOX : DefaultTpl.DATA;
+    }
+
+    /** Saved piece shapes of the current game style, or the built-in ones. */
+    private void loadTemplates() {
+        String t = prefs.getString(tplKey(), null);
         if (t != null && rec.load(t)) {
             calibrated = true;
         } else {
-            rec.load(DefaultTpl.DATA);   // chess.com pieces are built in
+            rec.load(defaultTpl());
             calibrated = false;
         }
+    }
+
+    private void setStyle(int st) {
+        style = st;
+        prefs.edit().putInt("style", st).apply();
+        loadTemplates();
         userColor = rec.whiteAtBottom ? 0 : 1;
     }
 
@@ -566,6 +589,30 @@ public class OverlayService extends Service {
             say("Не получилось снять экран, попробуй ещё раз");
             return;
         }
+        if (lastFull != null && !relocating) {
+            // the board is found on the whole screen first: this also tells chess.com from Roblox
+            int fw = lastFull.getWidth(), fh = lastFull.getHeight();
+            int[] full = new int[fw * fh];
+            lastFull.getPixels(full, 0, fw, 0, 0, fw, fh);
+            float[] d = Recognizer.detectBoard(full, fw, fh);
+            if (d != null) {
+                boolean styleChanged = Recognizer.lastStyle != style;
+                boolean off = Math.abs(d[0] - frameX) > frameSide / 16f || Math.abs(d[1] - frameY) > frameSide / 16f
+                        || Math.abs(d[2] - frameSide) > frameSide / 12f;
+                if (styleChanged) setStyle(Recognizer.lastStyle);
+                if (styleChanged || off) {
+                    frameX = d[0];
+                    frameY = d[1];
+                    frameSide = d[2];
+                    saveFrame();
+                    px = grabBoard();
+                    if (px == null) {
+                        say("Не получилось снять экран, попробуй ещё раз");
+                        return;
+                    }
+                }
+            }
+        }
         String snap = rec.learned ? rec.save() : null;
         float ox = rec.fx, oy = rec.fy, os = rec.fs;
         String err = rec.learn(px, cropW, cropH);
@@ -591,7 +638,7 @@ public class OverlayService extends Service {
         frameY = rec.fy + cropY;
         frameSide = rec.fs;
         saveFrame();
-        prefs.edit().putString("tpl2", rec.save()).apply();
+        prefs.edit().putString(tplKey(), rec.save()).apply();
         calibrated = true;
         userColor = rec.whiteAtBottom ? 0 : 1;
         tracker = new Tracker();
@@ -628,6 +675,14 @@ public class OverlayService extends Service {
         lastFull.getPixels(full, 0, fw, 0, 0, fw, fh);
         float[] d = Recognizer.detectBoard(full, fw, fh);
         if (d == null) return false;
+        if (Recognizer.lastStyle != style) {
+            setStyle(Recognizer.lastStyle);
+            frameX = d[0];
+            frameY = d[1];
+            frameSide = d[2];
+            saveFrame();
+            return true;
+        }
         if (Math.abs(d[0] - frameX) < 12 && Math.abs(d[1] - frameY) < 12 && Math.abs(d[2] - frameSide) < 16) return false;
         frameX = d[0];
         frameY = d[1];
@@ -653,8 +708,8 @@ public class OverlayService extends Service {
             lastRelearn = System.currentTimeMillis();
             if (!relocateBoard()) {
                 // the frame is on the board but nothing sensible is read: go back to the built-in piece shapes
-                rec.load(DefaultTpl.DATA);
-                prefs.edit().remove("tpl2").apply();
+                rec.load(defaultTpl());
+                prefs.edit().remove(tplKey()).apply();
             }
             // the board moved on screen (another screen layout): found it again, learn the position there
             relocating = true;
